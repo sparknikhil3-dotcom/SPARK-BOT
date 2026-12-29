@@ -89,13 +89,15 @@ object Studio {
         stage = 0
         Thread {
             try {
-                val plan = if (Prefs.geminiKey(app).isNotBlank() && com.nik.spark.core.Net.online(app)) GeminiHttp.ask(app, prompt(p))
-                    else (com.nik.spark.brain.LocalLlm.ask(app, "Write a short YouTube production plan with title ideas, a hook, " +
-                        "a scene-by-scene script and 3 Shorts ideas. Idea: ${p.idea}. Language: ${p.lang}.")
-                        ?.let { "(Made offline by SPARK's own brain. Connect to the internet for a full Gemini plan.)
-
-$it" }
-                        ?: throw java.io.IOException("No internet and no offline brain downloaded"))
+                val plan = if (Prefs.geminiKey(app).isNotBlank() && com.nik.spark.core.Net.online(app)) {
+                    GeminiHttp.ask(app, prompt(p))
+                } else {
+                    val offline = com.nik.spark.brain.LocalLlm.ask(app,
+                        "Write a short YouTube production plan with title ideas, a hook, a scene-by-scene script and 3 Shorts ideas. " +
+                        "Idea: " + p.idea + ". Language: " + p.lang + ".")
+                        ?: throw java.io.IOException("No internet and no offline brain downloaded")
+                    "(Made offline by SPARK's own brain. Connect to the internet for a full Gemini plan.)\n\n" + offline
+                }
                 main.post {
                     val done = p.copy(plan = plan, stage = 2, status = "PLAN READY")
                     StudioStore.upsert(app, done)
