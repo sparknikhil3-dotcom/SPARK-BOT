@@ -26,7 +26,15 @@ jobs:
           gradle-version: '8.7'
 
       - name: Build debug APK
-        run: gradle assembleDebug --no-daemon --stacktrace
+        run: |
+          set -o pipefail
+          gradle assembleDebug --no-daemon 2>&1 | tee build.log
+
+      - name: Report errors
+        if: failure()
+        run: |
+          grep -E "^e: " build.log | sed 's#.*/com/nik/spark/##' | head -25 | while IFS= read -r l; do echo "::error::$l"; done
+          grep -A4 "What went wrong" build.log | head -8 | while IFS= read -r l; do echo "::error::$l"; done
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
