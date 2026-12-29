@@ -20,12 +20,27 @@ jobs:
       - name: Accept Android licenses
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
 
+      - name: Signing key (from repo secrets)
+        env:
+          KS: ${{ secrets.SPARK_KEYSTORE }}
+        run: |
+          if [ -n "$KS" ]; then echo "$KS" | base64 -d > app/spark-release.p12; echo "Fixed signing key ready"; else echo "::warning::No SPARK_KEYSTORE secret - updates will need an uninstall"; fi
+
+      - name: Offline voice engine (sherpa-onnx)
+        run: |
+          curl -sSL -o sherpa.aar https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.12.0/sherpa-onnx-1.12.0.aar
+          mkdir -p app/src/main/jniLibs/arm64-v8a
+          unzip -j -o sherpa.aar 'jni/arm64-v8a/*' -d app/src/main/jniLibs/arm64-v8a
+          ls -la app/src/main/jniLibs/arm64-v8a
+
       - name: Set up Gradle 8.7
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.7'
 
       - name: Build debug APK
+        env:
+          SPARK_KEY_PASS: ${{ secrets.SPARK_KEY_PASS }}
         run: |
           set -o pipefail
           gradle assembleDebug --no-daemon 2>&1 | tee build.log
@@ -41,3 +56,4 @@ jobs:
         with:
           name: SPARK-debug-apk
           path: app/build/outputs/apk/debug/*.apk
+
