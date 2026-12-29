@@ -26,6 +26,8 @@ object SparkBus {
         }
     }
 
+    @JvmName("postOrb")
     fun setOrb(s: OrbState) { main.post { orb = s } }
+    @JvmName("postStatus")
     fun setStatus(s: String) { main.post { status = s } }
 }
