@@ -2,6 +2,7 @@ package com.nik.spark.service
 
 import android.Manifest
 import android.app.KeyguardManager
+import android.app.Notification
 import android.app.PendingIntent
 import android.app.Service
 import android.content.BroadcastReceiver
@@ -29,8 +30,10 @@ import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.nik.spark.R
 import com.nik.spark.SparkApp
+import com.nik.spark.brain.LocalLlm
 import com.nik.spark.brain.SparkBrain
 import com.nik.spark.core.Prefs
+import com.nik.spark.core.ProblemLog
 import com.nik.spark.device.ShakeDetector
 import com.nik.spark.device.SosManager
 import com.nik.spark.device.TorchController
@@ -43,19 +46,20 @@ import com.nik.spark.voice.Speaker
 import com.nik.spark.voice.VoiceLoop
 import com.nik.spark.voice.VoiceStyle
 import com.nik.spark.voice.VoskModels
+import com.nik.spark.widget.SparkWidget
 import com.nik.spark.work.PunchManager
 import com.nik.spark.work.WifiHelper
 
 /**
- * Always-on SPARK: offline "Hey Spark" on one continuous mic stream (no beeps), Gemini brain,
- * continuous conversation, double-shake torch, battery guardian, office Wi-Fi punch triggers.
+ * Always-on SPARK: offline "Hey Spark" on one continuous mic stream, interruptible speech,
+ * live captions, offline-first brain, shake torch, battery guardian, office Wi-Fi punch triggers.
  */
 class SparkListenerService : Service(), VoiceLoop.Listener {
 
     private val main = Handler(Looper.getMainLooper())
     private lateinit var brain: SparkBrain
     private var loop: VoiceLoop? = null
-    private val shake = ShakeDetector { TorchController.toggle(this) }
+    private val shake = ShakeDetector { TorchController.toggle(this); SparkWidget.refresh(this) }
 
     private var lowWarned = false
     private var fullWarned = false
@@ -95,36 +99,53 @@ class SparkListenerService : Service(), VoiceLoop.Listener {
         lastSsid = WifiHelper.currentSsid(this)
         watchWifi()
         startLoop()
-        proactive("SPARK online. Welcome back, ${n()}.")
+        if (LocalLlm.isReady(this)) LocalLlm.preload(this)
+        proactive("Online and ready. Welcome back, ${n()}.")
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_LISTEN -> {
-                Speaker.stop()
+                Speaker.stop(keepRemaining = true)
                 loop?.listenNow()
                 SparkBus.setOrb(OrbState.LISTENING)
             }
             ACTION_RELOAD -> startLoop()
+            ACTION_TOGGLE_SOUND -> SparkBus.toggleSound(this)
+            ACTION_REFRESH -> updateNotification()
         }
         return START_STICKY
     }
 
-    private fun startAsForeground(): Boolean {
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return false
-        val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
-        val notif = NotificationCompat.Builder(this, SparkApp.CH_SERVICE)
+    private fun buildNotification(): Notification {
+        val flags = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), flags)
+        val listen = PendingIntent.getService(this, 1, Intent(this, SparkListenerService::class.java).setAction(ACTION_LISTEN), flags)
+        val sound = PendingIntent.getService(this, 2, Intent(this, SparkListenerService::class.java).setAction(ACTION_TOGGLE_SOUND), flags)
+        val on = Prefs.soundOn(this)
+        return NotificationCompat.Builder(this, SparkApp.CH_SERVICE)
             .setSmallIcon(R.drawable.ic_spark)
             .setContentTitle("SPARK is active")
-            .setContentText("Say \"Hey Spark\" anytime")
+            .setContentText(if (on) "Say \"Hey Spark\" anytime" else "Sound off · replies as messages")
             .setContentIntent(open)
             .setOngoing(true)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .addAction(0, "🎙 Talk", listen)
+            .addAction(0, if (on) "🔇 Mute" else "🔊 Sound on", sound)
             .build()
+    }
+
+    private fun updateNotification() {
+        runCatching { NotificationManagerCompat.from(this).notify(42, buildNotification()) }
+    }
+
+    private fun startAsForeground(): Boolean {
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return false
         return try {
-            ServiceCompat.startForeground(this, 42, notif,
+            ServiceCompat.startForeground(this, 42, buildNotification(),
                 if (Build.VERSION.SDK_INT >= 30) ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0)
             true
-        } catch (e: Exception) { false }
+        } catch (e: Exception) { ProblemLog.add("service", e); false }
     }
 
     // ---------------- Voice loop ----------------
@@ -133,32 +154,50 @@ class SparkListenerService : Service(), VoiceLoop.Listener {
         loop?.stop()
         loop = null
         if (!VoskModels.isReady(this)) {
-            SparkBus.setStatus("Hey Spark is off - download the wake-word model in Settings")
+            SparkBus.setStatus("\"Hey Spark\" is off · download it in Downloads")
             return
         }
-        SparkBus.setStatus("Starting Hey Spark…")
+        SparkBus.setStatus("Starting \"Hey Spark\"…")
         val l = VoiceLoop(this, this)
         Thread {
             val ok = l.start()
             main.post {
                 if (ok) { loop = l; SparkBus.setStatus("Listening for \"Hey Spark\"") }
-                else SparkBus.setStatus("Couldn't start the microphone")
+                else { SparkBus.setStatus("Couldn't start the microphone"); ProblemLog.add("mic", "voice loop failed to start") }
             }
         }.start()
     }
 
     override fun onWake() {
         main.post {
-            Speaker.stop()
+            Speaker.stop(keepRemaining = true)
             SparkBus.setOrb(OrbState.LISTENING)
+            SparkBus.setCaption("")
             buzz()
         }
     }
 
-    override fun onUtterance(pcm: ByteArray) {
+    override fun onCaption(text: String) = SparkBus.setCaption(text)
+
+    override fun onBarge(kind: String) {
+        main.post {
+            Speaker.stop(keepRemaining = true)
+            if (kind == "wake") {
+                SparkBus.setOrb(OrbState.LISTENING)
+                SparkBus.setCaption("")
+                buzz()
+            } else {
+                loop?.idle()
+                SparkBus.setOrb(if (SosManager.active) OrbState.ALERT else OrbState.IDLE)
+            }
+        }
+    }
+
+    override fun onUtterance(pcm: ByteArray, text: String) {
         main.post {
             SparkBus.setOrb(OrbState.THINKING)
-            brain.handleAudio(pcm, isLocked()) { out ->
+            brain.handleAudio(pcm, text, isLocked()) { out ->
+                SparkBus.setCaption("")
                 if (out.heard.isNotBlank()) SparkBus.add(true, out.heard)
                 respond(out, false)
             }
@@ -166,7 +205,7 @@ class SparkListenerService : Service(), VoiceLoop.Listener {
     }
 
     override fun onNothingHeard() {
-        main.post { respond(SparkBrain.Out("", "Yes, ${n()}?", followUp = true), false) }
+        main.post { SparkBus.setCaption(""); respond(SparkBrain.Out("", "Yes, ${n()}?", followUp = true), false) }
     }
 
     override fun onFollowEnd() {
@@ -175,14 +214,31 @@ class SparkListenerService : Service(), VoiceLoop.Listener {
 
     private fun proactive(text: String) = respond(SparkBrain.Out("", text, style = VoiceStyle.SMOOTH_AI), true)
 
-    private fun respond(out: SparkBrain.Out, proactive: Boolean) {
+    private fun respond(out0: SparkBrain.Out, proactive: Boolean) {
+        if (out0.resume) {
+            loop?.busy()
+            SparkBus.setOrb(OrbState.SPEAKING)
+            if (!Speaker.resume(this) { after(out0, false) }) after(out0, false)
+            return
+        }
+        var out = out0
+        if (!proactive && Speaker.hasRemaining() && out.reply.isNotBlank()) {
+            out = out.copy(reply = out.reply + " Shall I continue the story?", followUp = true)
+        }
         if (out.reply.isBlank()) { loop?.idle(); return }
         SparkBus.add(false, out.reply)
         loop?.busy()
         SparkBus.setOrb(if (out.alert) OrbState.ALERT else OrbState.SPEAKING)
-        if (Prefs.mode(this) == "SILENT") { postText(out.reply); after(out, proactive); return }
+        if (Prefs.mode(this) == "SILENT" || !Prefs.soundOn(this)) {
+            if (Prefs.mode(this) == "SILENT") postText(out.reply)
+            after(out, proactive)
+            return
+        }
         val style = if (Prefs.mode(this) == "JARVIS" && out.style == VoiceStyle.BUDDY) VoiceStyle.SMOOTH_AI else out.style
-        Speaker.speak(this, out.reply, Prefs.replyVoice(this), style) { after(out, proactive) }
+        val final = out
+        Speaker.speak(this, out.reply, Prefs.replyVoice(this), style) { interrupted ->
+            if (!interrupted) after(final, proactive)
+        }
     }
 
     private fun after(out: SparkBrain.Out, proactive: Boolean) {
@@ -271,13 +327,15 @@ class SparkListenerService : Service(), VoiceLoop.Listener {
         shake.stop(this)
         runCatching { unregisterReceiver(batteryReceiver) }
         netCallback?.let { cb -> runCatching { getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(cb) } }
-        SparkBus.setStatus("Hey Spark is off")
+        SparkBus.setStatus("\"Hey Spark\" is off")
         super.onDestroy()
     }
 
     companion object {
         const val ACTION_LISTEN = "com.nik.spark.LISTEN"
         const val ACTION_RELOAD = "com.nik.spark.RELOAD"
+        const val ACTION_TOGGLE_SOUND = "com.nik.spark.TOGGLE_SOUND"
+        const val ACTION_REFRESH = "com.nik.spark.REFRESH"
         @Volatile var running = false
             private set
 
@@ -289,7 +347,8 @@ class SparkListenerService : Service(), VoiceLoop.Listener {
 
         fun start(c: Context) = send(c, null)
         fun listenNow(c: Context) = send(c, ACTION_LISTEN)
-        fun restart(c: Context) = send(c, ACTION_RELOAD)
+        fun restart(c: Context) { if (running) send(c, ACTION_RELOAD) }
+        fun refreshNotification(c: Context) { if (running) send(c, ACTION_REFRESH) }
         fun stop(c: Context) { c.stopService(Intent(c, SparkListenerService::class.java)) }
     }
 }

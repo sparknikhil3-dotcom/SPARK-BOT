@@ -41,7 +41,7 @@ class SpeakService : Service() {
         jobs++
         Chime.play()
         main.postDelayed({
-            Speaker.speak(this, text, Messages.voiceId(this, type), type.defaultVoice, AiVoices.tone(type), alarm = true) {
+            Speaker.speak(this, text, Messages.voiceId(this, type), type.defaultVoice, AiVoices.tone(type), alarm = true, reminder = true) {
                 jobs--
                 if (jobs <= 0) stopSelf()
             }

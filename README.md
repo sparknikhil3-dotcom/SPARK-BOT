@@ -1,20 +1,33 @@
-# SPARK BOT 2.0 — AI assistant for Android (Kotlin + Jetpack Compose)
+# SPARK BOT 3.0 — offline-first AI assistant (Kotlin + Jetpack Compose)
 
-## What's new in 2.0
-- **No more mic beeps:** "Hey Spark" now uses an offline wake-word engine (Vosk) on ONE continuous mic stream.
-- **Full AI brain:** Gemini understands natural speech in English, Telugu, Hindi or a mix, chats about anything,
-  remembers you, and controls the phone (torch, calls, music, alarms, reminders, punch, SOS).
-- **Continuous conversation:** after a reply, just keep talking for ~8 seconds without saying "Hey Spark" again.
-- **30 natural AI voices** (Gemini TTS) for replies and each reminder, plus every voice installed on the phone.
-- **New futuristic design** + **SPARK Studio** (from spark_bot_v3.html): idea → Gemini production plan,
-  live task monitor (Idle / Running / Completed / Failed), production flow, saved projects.
+## What's new in 3.0
+- **Left side panel** (☰ or swipe from the left) and a cleaner, more spacious design; Settings in sections.
+- **SPARK's own brain, offline:** a small AI model (Qwen 2.5, ~0.5 GB, or Gemma 3 1B) runs on the phone.
+  Gemini is only used when it helps (Telugu/Hindi speech, Studio plans, "Gemini first" mode).
+- **Human offline voices (Kokoro):** Heart 💗 (sweet female) and Michael 🙂 (friendly male), plus Bella,
+  George, Hindi voices and more. Telugu uses the phone voice.
+- **Interrupt any time:** say "Hey Spark…" or "stop" while SPARK talks. Several commands in one sentence
+  ("torch on and tell me a story") run instantly. Stories can be resumed: "continue".
+- **🔊 Sound toggle** (top bar, notification, widget): off = replies only as messages.
+- **Live captions**, **Problem log** (Copy button), **Download manager** (resume/delete),
+  **Home-screen widget**, **wake-word sensitivity slider**.
+- **Updates without uninstalling** once the signing secrets are added to GitHub.
+
+## One-time GitHub setup (signing)
+Repo → Settings → Secrets and variables → Actions → New repository secret:
+- `SPARK_KEYSTORE` = contents of SPARK_KEYSTORE.txt
+- `SPARK_KEY_PASS` = contents of SPARK_KEY_PASS.txt
+Never commit the key files into the repo.
 
 ## First-time setup on the phone
-1. Install the APK, open SPARK, allow all permissions.
-2. **Settings → AI brain:** paste your Gemini API key → *Test connection*. (Key stays on the phone. Never commit it.)
-3. **Settings → Hey Spark:** *Download wake-word model* (~36 MB, once).
-4. **Settings → OnePlus 9R:** follow the 4 steps so OxygenOS doesn't stop SPARK.
-5. Say **"Hey Spark"** → feel a short vibration → speak your request.
+1. Install, open SPARK, allow all permissions.
+2. ☰ → **Downloads**: "Hey Spark" (36 MB), Human voices (132 MB), Offline brain (520 MB). Wi-Fi recommended.
+3. ☰ → **Settings → OnePlus 9R setup**.
+4. Optional: Settings → AI brain → Gemini key for Telugu/Hindi speech and full Studio plans.
+
+## Building outside GitHub
+The offline voice engine's native libraries are added by the GitHub workflow (from the sherpa-onnx v1.12.0 AAR,
+arm64-v8a) into app/src/main/jniLibs. For Android Studio, extract `jni/arm64-v8a/*` from that AAR into the same folder.
 
 ## Build / run
 1. Install **Android Studio** (Koala or newer).

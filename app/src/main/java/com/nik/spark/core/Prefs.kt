@@ -51,6 +51,16 @@ object Prefs {
     fun geminiKey(c: Context): String = getString(c, "gemini_key").trim()
     fun geminiModel(c: Context): String = getString(c, "gemini_model").trim().ifBlank { "gemini-2.5-flash" }
     fun ttsModel(c: Context): String = getString(c, "tts_model").trim().ifBlank { "gemini-2.5-flash-preview-tts" }
-    fun replyVoice(c: Context): String = getString(c, "reply_voice").ifBlank { "ai:Kore" }
+    fun replyVoice(c: Context): String = getString(c, "reply_voice").ifBlank { "kokoro:3" }
     fun deviceVoice(c: Context): String = getString(c, "device_voice")
+
+    // ---- v3: sound, brain, voices, wake word ----
+    fun soundOn(c: Context): Boolean = getBool(c, "sound_on", true)
+    fun setSoundOn(c: Context, on: Boolean) = putBool(c, "sound_on", on)
+    fun muteReminders(c: Context): Boolean = getBool(c, "mute_reminders", false)
+    /** OFFLINE_FIRST (default) or ONLINE_FIRST */
+    fun brainMode(c: Context): String = getString(c, "brain_mode", "OFFLINE_FIRST")
+    fun hfToken(c: Context): String = getString(c, "hf_token").trim()
+    /** 1 (hard to wake) .. 10 (very easy). */
+    fun wakeSensitivity(c: Context): Int = getInt(c, "wake_sens", 6).coerceIn(1, 10)
 }

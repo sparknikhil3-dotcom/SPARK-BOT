@@ -115,11 +115,11 @@ class CommandExecutor(context: Context) {
         is Cmd.Calc -> Reply(calc(cmd))
         Cmd.Hello -> Reply(listOf(
             "Hey ${n()}! What can I do for you?",
-            "Hi ${n()}, SPARK is here.",
+            "Hi ${n()}, I'm right here.",
             "I'm great, ${n()}. Ready when you are.").random())
         Cmd.Joke -> Reply(jokes.random())
         Cmd.Capabilities -> Reply("I can turn the torch on or off, make calls, play music, tell stories, remind you to drink water " +
-            "and punch in or out, set voice alarms, track your work hours, give a daily briefing and trigger SOS. Just say Hey Spark.")
+            "and punch in or out, set voice alarms, track your work hours, give a daily briefing and trigger SOS. Just call my name.")
         is Cmd.Chat -> Reply("Let me think about that.")
     }
 

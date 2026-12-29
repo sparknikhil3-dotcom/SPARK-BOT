@@ -58,21 +58,19 @@ private fun chipColors() = FilterChipDefaults.filterChipColors(
     containerColor = SparkPanel2, labelColor = Muted)
 
 @Composable
-fun StudioScreen() {
-    var section by remember { mutableIntStateOf(0) }
+fun StudioScreen(section: Int, onSection: (Int) -> Unit) {
     Column(Modifier.fillMaxSize().padding(horizontal = 14.dp)) {
-        Spacer(Modifier.height(10.dp))
-        Eyebrow("YOUR IDEAS. POWERED BY AI.")
-        Hero("SPARK ", "Studio")
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(vertical = 10.dp)) {
-            listOf("Create", "Production Flow", "My Projects").forEachIndexed { i, l ->
-                FilterChip(selected = section == i, onClick = { section = i }, label = { Text(l) }, colors = chipColors())
-            }
-        }
+        Spacer(Modifier.height(6.dp))
         when (section) {
-            0 -> CreatePane { section = 1 }
+            0 -> { Eyebrow("YOUR IDEAS. POWERED BY AI."); Hero("Create something ", "extraordinary.") }
+            1 -> { Eyebrow("AUTOMATION PIPELINE"); Hero("Production ", "Flow") }
+            else -> { Eyebrow("YOUR WORKSPACE"); Hero("My ", "Projects") }
+        }
+        Spacer(Modifier.height(14.dp))
+        when (section) {
+            0 -> CreatePane { onSection(1) }
             1 -> FlowPane()
-            else -> ProjectsPane { section = 1 }
+            else -> ProjectsPane { onSection(1) }
         }
     }
 }
@@ -114,7 +112,7 @@ private fun CreatePane(onStarted: () -> Unit) {
                     onStarted()
                 }
                 Text(
-                    if (Prefs.geminiKey(ctx).isBlank()) "Add your Gemini API key in Settings to generate plans."
+                    if (Prefs.geminiKey(ctx).isBlank()) "No Gemini key: SPARK's offline brain makes a shorter plan. Add a key in Settings for full plans."
                     else "Plans come from Gemini. Image/video rendering, voice-over and YouTube upload arrive in Phase 2.",
                     color = Color(0xFFC9C1E9), fontSize = 12.sp,
                     modifier = Modifier.clip(RoundedCornerShape(12.dp)).background(Color(0x66251B3B)).padding(10.dp))

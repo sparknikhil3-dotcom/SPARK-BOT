@@ -2,7 +2,7 @@ package com.nik.spark.voice
 
 import com.nik.spark.reminders.ReminderType
 
-/** The 30 natural Gemini voices. Ids are stored as "ai:<Name>"; "device" = phone's own TTS. */
+/** Voice ids: "kokoro:<n>" offline human voices, "ai:<Name>" Gemini voices (online), "device" phone voice. */
 object AiVoices {
     data class V(val name: String, val vibe: String)
 
@@ -18,21 +18,22 @@ object AiVoices {
     )
 
     const val DEVICE = "device"
+    const val HEART = "kokoro:3"
+    const val MICHAEL = "kokoro:16"
 
+    /** Offline voices first, then online Gemini voices, then the phone voice. */
     fun options(): List<Pair<String, String>> =
-        all.map { "ai:" + it.name to it.name + " · " + it.vibe } + (DEVICE to "Phone voice (works offline)")
+        KokoroTts.voices.map { "kokoro:" + it.sid to "🎧 " + it.name + " · " + it.vibe } +
+            all.map { "ai:" + it.name to "☁️ " + it.name + " · " + it.vibe + " (online)" } +
+            (DEVICE to "📱 Phone voice (Telugu works here)")
+
+    fun label(id: String): String = options().firstOrNull { it.first == id }?.second ?: id
 
     fun defaultFor(type: ReminderType): String = when (type) {
-        ReminderType.PUNCH_IN, ReminderType.PUNCH_OUT -> "ai:Charon"
-        ReminderType.WATER, ReminderType.EYE_BREAK, ReminderType.POSTURE -> "ai:Puck"
-        ReminderType.WAKE_UP -> "ai:Aoede"
-        ReminderType.MEDICINE -> "ai:Sulafat"
-        ReminderType.BRIEFING -> "ai:Kore"
-        ReminderType.MEAL -> "ai:Leda"
-        ReminderType.CUSTOM -> "ai:Zephyr"
+        ReminderType.PUNCH_IN, ReminderType.PUNCH_OUT, ReminderType.BRIEFING -> MICHAEL
+        else -> HEART
     }
 
-    /** Speaking style hint sent to Gemini TTS. */
     fun tone(type: ReminderType): String = when (type) {
         ReminderType.PUNCH_IN, ReminderType.PUNCH_OUT -> "Say clearly and confidently, like a smart AI assistant"
         ReminderType.WATER, ReminderType.EYE_BREAK, ReminderType.POSTURE -> "Say in a cheerful, friendly way"

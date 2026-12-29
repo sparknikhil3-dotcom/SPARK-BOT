@@ -83,15 +83,15 @@ fun SectionTitle(text: String) {
 /** Glass panel. */
 @Composable
 fun SparkCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
-    val shape = RoundedCornerShape(18.dp)
+    val shape = RoundedCornerShape(22.dp)
     Column(
         modifier
             .fillMaxWidth()
             .clip(shape)
             .background(Brush.linearGradient(listOf(Color(0xEE111B31), Color(0xF20B1223))))
             .border(1.dp, Line, shape)
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+            .padding(18.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
         content = content
     )
 }

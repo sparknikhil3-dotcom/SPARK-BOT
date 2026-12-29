@@ -3,24 +3,38 @@ package com.nik.spark.voice
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import com.nik.spark.core.Net
 import com.nik.spark.core.Prefs
-import java.util.concurrent.atomic.AtomicBoolean
+import com.nik.spark.core.ProblemLog
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.Future
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * One place for all speech. "ai:<Name>" voices use Gemini TTS; anything else (or no internet / no key)
- * falls back to the phone's own voice. While SPARK speaks, the wake-word listener ignores the mic.
+ * All speech goes through here, one sentence at a time, so SPARK starts talking quickly and can be
+ * interrupted between (and during) sentences. Voices: "kokoro:<n>" (offline human), "ai:<Name>" (Gemini,
+ * online) or "device" (phone voice). Respects the 🔊 sound toggle.
  */
 object Speaker {
     private val main = Handler(Looper.getMainLooper())
+    private val queue = Executors.newSingleThreadExecutor()
+    private val synthPool = Executors.newSingleThreadExecutor()
+    private val gen = AtomicInteger(0)
     private val active = AtomicInteger(0)
     private var device: SparkVoice? = null
 
+    @Volatile private var remaining: List<String> = emptyList()
+    @Volatile private var remainingVoice: String = "device"
+
     val isSpeaking: Boolean get() = active.get() > 0
+    fun hasRemaining() = remaining.isNotEmpty()
+    fun clearRemaining() { remaining = emptyList() }
 
     private fun device(c: Context): SparkVoice = device ?: SparkVoice(c.applicationContext).also { device = it }
 
-    /** Must be called on the main thread. May be empty until the phone's TTS engine is ready. */
+    /** Main thread. May be empty until the phone's TTS engine is ready. */
     fun deviceVoices(c: Context): List<String> = device(c).voiceNames()
 
     fun speak(
@@ -30,39 +44,124 @@ object Speaker {
         style: VoiceStyle = VoiceStyle.BUDDY,
         tone: String? = null,
         alarm: Boolean = false,
-        onDone: (() -> Unit)? = null
+        reminder: Boolean = false,
+        onDone: ((Boolean) -> Unit)? = null
     ) {
         val app = c.applicationContext
-        val clean = text.replace(Regex("[*#_`]"), "").trim()
-        val done = AtomicBoolean(false)
-        active.incrementAndGet()
-        val finish: () -> Unit = {
-            if (done.compareAndSet(false, true)) {
+        val myGen = gen.get()
+        queue.execute {
+            var interrupted = false
+            active.incrementAndGet()
+            try {
+                val soundOn = Prefs.soundOn(app)
+                val muted = if (reminder) !soundOn && Prefs.muteReminders(app) else !soundOn
+                val clean = text.replace(Regex("[*#_`]"), "").trim()
+                if (!muted && clean.isNotEmpty() && gen.get() == myGen) {
+                    interrupted = run(app, split(clean), voiceId, style, tone, alarm, myGen)
+                } else if (gen.get() != myGen) interrupted = true
+            } catch (t: Throwable) {
+                ProblemLog.add("speech", t)
+            } finally {
                 active.decrementAndGet()
-                main.post { onDone?.invoke() }
+                val i = interrupted
+                main.post { onDone?.invoke(i) }
             }
         }
-        if (clean.isEmpty()) { finish(); return }
-        main.postDelayed({ finish() }, 25_000L + clean.length * 120L)   // safety net
-
-        val deviceSpeak: () -> Unit = { main.post { device(app).speak(clean, style, alarm) { finish() } } }
-        val aiOn = voiceId.startsWith("ai:") && Prefs.geminiKey(app).isNotBlank() && Prefs.getBool(app, "ai_voice_on", true)
-        if (!aiOn) { deviceSpeak(); return }
-
-        Thread {
-            try {
-                val pcm = GeminiTts.synthesize(app, clean, voiceId.removePrefix("ai:"), tone)
-                if (!done.get()) PcmPlayer.play(pcm, 24_000, alarm)
-                finish()
-            } catch (e: Exception) {
-                if (!done.get()) deviceSpeak()
-                Unit
-            }
-        }.start()
     }
 
-    fun stop() {
+    /** Speak what was left when SPARK was interrupted (e.g. "continue the story"). */
+    fun resume(c: Context, onDone: ((Boolean) -> Unit)? = null): Boolean {
+        val rest = remaining
+        if (rest.isEmpty()) return false
+        remaining = emptyList()
+        speak(c, rest.joinToString(" "), remainingVoice, VoiceStyle.NARRATOR, onDone = onDone)
+        return true
+    }
+
+    /** Stops now. With keepRemaining, the unspoken part can be resumed later. */
+    fun stop(keepRemaining: Boolean = false) {
+        if (!keepRemaining) remaining = emptyList()
+        gen.incrementAndGet()
         PcmPlayer.stop()
-        device?.stop()
+        main.post { device?.stop() }
+    }
+
+    private fun resolve(c: Context, voiceId: String): String = when {
+        voiceId.startsWith("ai:") && Prefs.getBool(c, "ai_voice_on", true) &&
+            Prefs.geminiKey(c).isNotBlank() && Net.online(c) -> voiceId
+        voiceId.startsWith("kokoro:") && KokoroTts.isReady(c) -> voiceId
+        voiceId.startsWith("ai:") && KokoroTts.isReady(c) -> "kokoro:" + (if (Prefs.getString(c, "fallback_male") == "1") 16 else 3)
+        else -> "device"
+    }
+
+    /** Returns true if interrupted. */
+    private fun run(c: Context, sentences: List<String>, voiceId: String, style: VoiceStyle, tone: String?, alarm: Boolean, myGen: Int): Boolean {
+        val v = resolve(c, voiceId)
+        if (v == "device") return deviceSpeak(c, sentences.joinToString(" "), style, alarm, myGen)
+        val telugu = { s: String -> s.any { it in '\u0C00'..'\u0C7F' } }
+
+        fun synth(s: String): Pair<ByteArray, Int>? = try {
+            when {
+                v.startsWith("ai:") -> GeminiTts.synthesize(c, s, v.removePrefix("ai:"), tone) to 24_000
+                telugu(s) -> null                                       // Kokoro has no Telugu: phone voice
+                else -> KokoroTts.synth(c, s, v.removePrefix("kokoro:").toIntOrNull() ?: 3,
+                    if (style == VoiceStyle.NARRATOR) 0.95f else 1.0f)
+            }
+        } catch (e: Exception) { ProblemLog.add("voice", e); null }
+
+        val futures = ArrayList<Future<Pair<ByteArray, Int>?>>()
+        sentences.forEach { s -> futures.add(synthPool.submit<Pair<ByteArray, Int>?> { if (gen.get() == myGen) synth(s) else null }) }
+        for (i in sentences.indices) {
+            if (gen.get() != myGen) { keep(sentences, i, v); futures.forEach { it.cancel(true) }; return true }
+            val audio = try { futures[i].get(60, TimeUnit.SECONDS) } catch (e: Exception) { null }
+            if (gen.get() != myGen) { keep(sentences, i, v); return true }
+            if (audio == null) {
+                if (deviceSpeak(c, sentences[i], style, alarm, myGen)) { keep(sentences, i + 1, v); return true }
+                continue
+            }
+            PcmPlayer.play(audio.first, audio.second, alarm)
+        }
+        return gen.get() != myGen
+    }
+
+    private fun keep(s: List<String>, from: Int, voice: String) {
+        if (s.size >= 3 && from < s.size) { remaining = s.drop(from); remainingVoice = voice }
+    }
+
+    private fun deviceSpeak(c: Context, text: String, style: VoiceStyle, alarm: Boolean, myGen: Int): Boolean {
+        val latch = CountDownLatch(1)
+        main.post { device(c).speak(text, style, alarm) { latch.countDown() } }
+        val deadline = System.currentTimeMillis() + 30_000L + text.length * 120L
+        while (!latch.await(150, TimeUnit.MILLISECONDS)) {
+            if (gen.get() != myGen) { main.post { device?.stop() }; return true }
+            if (System.currentTimeMillis() > deadline) return false
+        }
+        return false
+    }
+
+    /** Short sentences so the first one is ready in about a second. */
+    fun split(t: String): List<String> {
+        val raw = t.split(Regex("(?<=[.!?।])\\s+|\\n+")).map { it.trim() }.filter { it.isNotEmpty() }
+        val out = ArrayList<String>()
+        var cur = ""
+        for (s in raw) {
+            cur = if (cur.isEmpty()) s else "$cur $s"
+            if (cur.length >= 40) { out.addAll(chop(cur)); cur = "" }
+        }
+        if (cur.isNotEmpty()) out.addAll(chop(cur))
+        return out
+    }
+
+    private fun chop(s: String): List<String> {
+        if (s.length <= 240) return listOf(s)
+        val out = ArrayList<String>()
+        var cur = StringBuilder()
+        for (part in s.split(Regex("(?<=[,;:])\\s+"))) {
+            if (cur.length + part.length > 220 && cur.isNotEmpty()) { out.add(cur.toString()); cur = StringBuilder() }
+            if (cur.isNotEmpty()) cur.append(' ')
+            cur.append(part)
+        }
+        if (cur.isNotEmpty()) out.add(cur.toString())
+        return out
     }
 }

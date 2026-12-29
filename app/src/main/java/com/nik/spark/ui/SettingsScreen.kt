@@ -9,8 +9,11 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import android.widget.Toast
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -20,17 +23,17 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -38,6 +41,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -54,6 +58,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.nik.spark.brain.GeminiBrain
 import com.nik.spark.brain.GeminiHttp
+import com.nik.spark.brain.LocalLlm
 import com.nik.spark.core.Prefs
 import com.nik.spark.device.SosManager
 import com.nik.spark.reminders.Messages
@@ -62,22 +67,18 @@ import com.nik.spark.reminders.SpeakService
 import com.nik.spark.service.SparkListenerService
 import com.nik.spark.voice.AiVoices
 import com.nik.spark.voice.Speaker
-import com.nik.spark.voice.VoskModels
 import com.nik.spark.work.WifiHelper
 import kotlinx.coroutines.delay
 
 @Composable
-fun SettingsScreen() {
+private fun chip() = FilterChipDefaults.filterChipColors(selectedContainerColor = Color(0xFF14334B), selectedLabelColor = SparkCyan)
+
+@Composable
+fun SettingsScreen(onOpenDownloads: () -> Unit) {
     val ctx = LocalContext.current
     val main = remember { Handler(Looper.getMainLooper()) }
+    var openSec by remember { mutableStateOf("brain") }
     var testMsg by remember { mutableStateOf("") }
-    var modelReady by remember { mutableStateOf(VoskModels.isReady(ctx)) }
-    var dl by remember { mutableIntStateOf(if (VoskModels.downloading) 0 else -1) }
-    var dlMsg by remember { mutableStateOf("") }
-    var aiVoice by remember { mutableStateOf(Prefs.getBool(ctx, "ai_voice_on", true)) }
-    var continuous by remember { mutableStateOf(Prefs.getBool(ctx, "continuous", true)) }
-    var mode by remember { mutableStateOf(Prefs.mode(ctx)) }
-    var office by remember { mutableStateOf(Prefs.officeSsid(ctx)) }
     var vt by remember { mutableIntStateOf(0) }
     var deviceVoices by remember { mutableStateOf(emptyList<String>()) }
     LaunchedEffect(Unit) {
@@ -87,119 +88,128 @@ fun SettingsScreen() {
             delay(700)
         }
     }
-    val aiOptions = remember { AiVoices.options() }
+    val opts = remember { AiVoices.options() }
     val name = Prefs.name(ctx)
 
-    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        item {
-            Spacer(Modifier.height(10.dp))
-            Eyebrow("CONTROL CENTRE")
-            Hero("", "Settings")
-        }
+    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        item { Eyebrow("CONTROL CENTRE"); Hero("", "Settings"); Spacer(Modifier.height(4.dp)) }
 
-        // ---------------- AI brain
         item {
-            SparkCard {
-                Text("🧠 AI brain (Gemini)", fontWeight = FontWeight.Bold)
-                PrefField("Gemini API key", Prefs.geminiKey(ctx), password = true) { Prefs.putString(ctx, "gemini_key", it.trim()) }
-                Text("Free key: aistudio.google.com → Get API key. It's stored only on this phone. Never put it on GitHub.",
-                    color = Muted, fontSize = 12.sp)
+            Section("🧠  AI brain", "brain", openSec, { openSec = it }) {
+                var mode by remember { mutableStateOf(Prefs.brainMode(ctx)) }
+                Text("How SPARK thinks", color = Muted, fontSize = 12.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(mode == "OFFLINE_FIRST", { mode = "OFFLINE_FIRST"; Prefs.putString(ctx, "brain_mode", mode) },
+                        { Text("Offline first ⭐") }, colors = chip())
+                    FilterChip(mode == "ONLINE_FIRST", { mode = "ONLINE_FIRST"; Prefs.putString(ctx, "brain_mode", mode) },
+                        { Text("Gemini first") }, colors = chip())
+                }
+                Text(if (mode == "OFFLINE_FIRST") "SPARK's own brain answers on the phone. Gemini only helps when it's needed."
+                     else "Gemini answers when online; SPARK's own brain takes over without internet.", color = Muted, fontSize = 12.sp)
+                var lb by remember { mutableStateOf(Prefs.getString(ctx, "local_brain", "brain_qwen")) }
+                Text("Offline brain", color = Muted, fontSize = 12.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(lb == "brain_qwen", { lb = "brain_qwen"; Prefs.putString(ctx, "local_brain", lb); LocalLlm.reset() }, { Text("Qwen (fast)") }, colors = chip())
+                    FilterChip(lb == "brain_gemma", { lb = "brain_gemma"; Prefs.putString(ctx, "local_brain", lb); LocalLlm.reset() }, { Text("Gemma") }, colors = chip())
+                }
+                TextButton(onClick = onOpenDownloads) { Text("Open Downloads →") }
+                var gs by remember { mutableStateOf(Prefs.getBool(ctx, "gemini_speech", true)) }
+                ToggleRow("Understand Telugu / Hindi speech with Gemini when online", gs) { gs = it; Prefs.putBool(ctx, "gemini_speech", it) }
+                PrefField("Gemini API key", Prefs.geminiKey(ctx), hidden = true) { Prefs.putString(ctx, "gemini_key", it.trim()) }
+                PrefField("Gemini model (empty = gemini-2.5-flash)", Prefs.getString(ctx, "gemini_model")) { Prefs.putString(ctx, "gemini_model", it.trim()) }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    GradientButton("Test connection") {
+                    GradientButton("Test Gemini") {
                         testMsg = "Testing…"
                         Thread {
-                            val r = try { "✅ " + GeminiHttp.ask(ctx, "Reply with exactly: SPARK brain online.", timeoutMs = 30_000) }
+                            val r = try { "✅ " + GeminiHttp.ask(ctx, "Reply with exactly: brain online.", timeoutMs = 30_000) }
                                     catch (e: Exception) { "❌ " + (e.message ?: "failed") }
                             main.post { testMsg = r }
                         }.start()
                     }
-                    TextButton(onClick = { GeminiBrain.clearHistory(); toast(ctx, "Conversation reset") }) { Text("Reset chat") }
+                    OutlinedButton(onClick = {
+                        testMsg = "Thinking offline…"
+                        Thread {
+                            val r = LocalLlm.ask(ctx, "Say hello to $name in one short sentence.")
+                            main.post { testMsg = if (r != null) "✅ Offline: $r" else "❌ Offline brain not downloaded or failed (see Problem log)" }
+                        }.start()
+                    }) { Text("Test offline") }
                 }
                 if (testMsg.isNotBlank()) Text(testMsg, fontSize = 12.sp)
-                PrefField("Model (default gemini-2.5-flash)", Prefs.getString(ctx, "gemini_model")) { Prefs.putString(ctx, "gemini_model", it.trim()) }
+                PrefField("Hugging Face token (only for Gemma)", Prefs.hfToken(ctx), hidden = true) { Prefs.putString(ctx, "hf_token", it.trim()) }
+                TextButton(onClick = { GeminiBrain.clearHistory(); LocalLlm.clear(); toast(ctx, "Conversation reset") }) { Text("Reset conversation") }
             }
         }
 
-        // ---------------- Wake word
         item {
-            SparkCard {
-                Text("🎙 \"Hey Spark\" (offline wake word)", fontWeight = FontWeight.Bold)
-                Text(if (modelReady) "✅ Model installed. The mic stays open in one stream, so there are no on/off beeps."
-                     else "Download once (~36 MB, Wi-Fi recommended). After that, \"Hey Spark\" works offline.",
-                    color = Muted, fontSize = 12.sp)
-                if (!modelReady) {
-                    GradientButton(if (dl >= 0) "Downloading… $dl%" else "Download wake-word model", Modifier.fillMaxWidth(), enabled = dl < 0) {
-                        dl = 0
-                        VoskModels.download(ctx,
-                            onProgress = { p -> main.post { dl = p } },
-                            onDone = { ok, msg -> main.post {
-                                dl = -1; dlMsg = msg; modelReady = ok
-                                if (ok) SparkListenerService.restart(ctx)
-                            } })
-                    }
-                    if (dl >= 0) LinearProgressIndicator(progress = { dl / 100f }, modifier = Modifier.fillMaxWidth(), color = SparkCyan)
+            Section("🗣  Voice & sound", "voice", openSec, { openSec = it }) {
+                ToggleRow("🔊 Sound (off = replies only as messages)", SparkBus.soundOn) { SparkBus.setSound(ctx, it) }
+                var mr by remember { mutableStateOf(Prefs.muteReminders(ctx)) }
+                ToggleRow("Also mute reminders when sound is off", mr) { mr = it; Prefs.putBool(ctx, "mute_reminders", it) }
+                Text("SOS always makes sound.", color = Muted, fontSize = 11.sp)
+                val reply = remember(vt) { Prefs.replyVoice(ctx) }
+                Text("SPARK's voice", color = Muted, fontSize = 12.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(reply == AiVoices.HEART, { Prefs.putString(ctx, "reply_voice", AiVoices.HEART); vt++ }, { Text("💗 Heart (female)") }, colors = chip())
+                    FilterChip(reply == AiVoices.MICHAEL, { Prefs.putString(ctx, "reply_voice", AiVoices.MICHAEL); vt++ }, { Text("🙂 Michael (male)") }, colors = chip())
                 }
-                if (dlMsg.isNotBlank()) Text(dlMsg, fontSize = 12.sp)
-                ToggleRow("Keep talking without repeating \"Hey Spark\"", continuous) { continuous = it; Prefs.putBool(ctx, "continuous", it) }
+                VoicePicker("More voices", reply, opts, { Prefs.putString(ctx, "reply_voice", it); vt++ }) {
+                    Speaker.speak(ctx, "Hi $name! This is how I sound. Hope you like it.", Prefs.replyVoice(ctx))
+                }
+                var ai by remember { mutableStateOf(Prefs.getBool(ctx, "ai_voice_on", true)) }
+                ToggleRow("Allow ☁️ online Gemini voices", ai) { ai = it; Prefs.putBool(ctx, "ai_voice_on", it) }
+                val dev = remember(vt) { Prefs.deviceVoice(ctx) }
+                VoicePicker("📱 Phone voice (Telugu)", dev, listOf("" to "System default") + deviceVoices.map { it to it },
+                    { Prefs.putString(ctx, "device_voice", it); vt++ }) {
+                    Speaker.speak(ctx, "Hi $name, this is the phone voice.", AiVoices.DEVICE)
+                }
+                Text("Reminder voices", color = SparkCyan, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                ReminderType.entries.forEach { t ->
+                    val cur = remember(vt) { Messages.voiceId(ctx, t) }
+                    VoicePicker(t.label, cur, opts, { Messages.setVoiceId(ctx, t, it); vt++ }) {
+                        SpeakService.say(ctx, Messages.build(ctx, t, "a test reminder"), t)
+                    }
+                }
+            }
+        }
+
+        item {
+            Section("🎙  \"Hey Spark\"", "wake", openSec, { openSec = it }) {
+                var sens by remember { mutableFloatStateOf(Prefs.wakeSensitivity(ctx).toFloat()) }
+                Text("Wake-word sensitivity: ${sens.toInt()} / 10", fontSize = 13.sp)
+                Slider(value = sens, onValueChange = { sens = it }, valueRange = 1f..10f, steps = 8,
+                    onValueChangeFinished = { Prefs.putInt(ctx, "wake_sens", sens.toInt()) },
+                    colors = SliderDefaults.colors(thumbColor = SparkCyan, activeTrackColor = SparkCyan))
+                Text("Lower = TV and other people won't wake SPARK. Higher = wakes even when you speak softly.", color = Muted, fontSize = 12.sp)
+                var cont by remember { mutableStateOf(Prefs.getBool(ctx, "continuous", true)) }
+                ToggleRow("Keep talking without repeating \"Hey Spark\"", cont) { cont = it; Prefs.putBool(ctx, "continuous", it) }
+                Text("While SPARK talks, say \"Hey Spark…\" to interrupt, or \"stop\".", color = Muted, fontSize = 12.sp)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = { SparkListenerService.stop(ctx); main.postDelayed({ SparkListenerService.start(ctx) }, 600) }) { Text("Restart listening") }
                     OutlinedButton(onClick = { SparkListenerService.stop(ctx) }) { Text("Turn off") }
                 }
-                Text("Android shows a green mic dot while SPARK listens. That's normal.", color = Muted, fontSize = 11.sp)
             }
         }
 
-        // ---------------- Voices
         item {
-            SparkCard {
-                Text("🗣 Voices", fontWeight = FontWeight.Bold)
-                ToggleRow("Natural AI voices (needs internet; phone voice offline)", aiVoice) { aiVoice = it; Prefs.putBool(ctx, "ai_voice_on", it) }
-                val reply = remember(vt) { Prefs.replyVoice(ctx) }
-                VoicePicker("SPARK's voice", reply, aiOptions, { Prefs.putString(ctx, "reply_voice", it); vt++ }) {
-                    Speaker.speak(ctx, "Hi $name, I'm SPARK. This is how I sound.", Prefs.replyVoice(ctx))
-                }
-                val dev = remember(vt) { Prefs.deviceVoice(ctx) }
-                VoicePicker("Phone voice", dev, listOf("" to "System default") + deviceVoices.map { it to it },
-                    { Prefs.putString(ctx, "device_voice", it); vt++ }) {
-                    Speaker.speak(ctx, "Hi $name, this is my offline phone voice.", AiVoices.DEVICE)
-                }
-                Text("Reminder voices", color = SparkCyan, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-            }
-        }
-        items(ReminderType.entries.toList()) { t ->
-            val cur = remember(vt) { Messages.voiceId(ctx, t) }
-            VoicePicker("  " + t.label, cur, aiOptions, { Messages.setVoiceId(ctx, t, it); vt++ }) {
-                SpeakService.say(ctx, Messages.build(ctx, t, "a test reminder"), t)
-            }
-        }
-
-        // ---------------- You
-        item {
-            SparkCard {
-                Text("👤 You", fontWeight = FontWeight.Bold)
+            Section("👤  You", "you", openSec, { openSec = it }) {
                 PrefField("Your name", Prefs.name(ctx)) { Prefs.putString(ctx, "name", it) }
-                Text("Personality", color = Muted, fontSize = 12.sp)
+                var mode by remember { mutableStateOf(Prefs.mode(ctx)) }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("JARVIS" to "Jarvis", "BUDDY" to "Buddy", "SILENT" to "Silent").forEach { (k, l) ->
-                        FilterChip(selected = mode == k, onClick = { mode = k; Prefs.putString(ctx, "mode", k) }, label = { Text(l) },
-                            colors = FilterChipDefaults.filterChipColors(selectedContainerColor = Color(0xFF14334B), selectedLabelColor = SparkCyan))
+                    listOf("JARVIS" to "Jarvis", "BUDDY" to "Buddy", "SILENT" to "Text only").forEach { (k, l) ->
+                        FilterChip(mode == k, { mode = k; Prefs.putString(ctx, "mode", k) }, { Text(l) }, colors = chip())
                     }
                 }
-                val mem = Prefs.getString(ctx, "memory")
-                Text("What SPARK remembers: " + mem.replace("\n", "; ").ifBlank { "nothing yet" }, color = Muted, fontSize = 12.sp)
+                Text("SPARK remembers: " + Prefs.getString(ctx, "memory").replace("\n", "; ").ifBlank { "nothing yet" }, color = Muted, fontSize = 12.sp)
                 TextButton(onClick = { Prefs.putString(ctx, "memory", ""); toast(ctx, "Memory cleared") }) { Text("Clear memory") }
             }
         }
 
-        // ---------------- Work & safety
         item {
-            SparkCard {
-                Text("🛡 Work and safety", fontWeight = FontWeight.Bold)
+            Section("🛡  Work & safety", "work", openSec, { openSec = it }) {
+                var office by remember { mutableStateOf(Prefs.officeSsid(ctx)) }
                 OutlinedTextField(office, { office = it; Prefs.putString(ctx, "office_ssid", it) }, Modifier.fillMaxWidth(),
                     label = { Text("Office Wi-Fi name") }, singleLine = true, colors = fieldColors(), shape = RoundedCornerShape(12.dp))
-                TextButton(onClick = { office = WifiHelper.currentSsid(ctx); Prefs.putString(ctx, "office_ssid", office) }) {
-                    Text("Use the Wi-Fi I'm connected to now")
-                }
+                TextButton(onClick = { office = WifiHelper.currentSsid(ctx); Prefs.putString(ctx, "office_ssid", office) }) { Text("Use the Wi-Fi I'm on now") }
                 PrefField("Emergency contact number", Prefs.emergencyNumber(ctx), KeyboardType.Phone) { Prefs.putString(ctx, "sos_number", it) }
                 PrefField("Trusted contacts (mom=+91..., dad=+91...)", Prefs.getString(ctx, "favs")) { Prefs.putString(ctx, "favs", it) }
                 PrefField("Daily water goal (glasses)", Prefs.waterGoal(ctx).toString(), KeyboardType.Number) { v ->
@@ -209,27 +219,33 @@ fun SettingsScreen() {
             }
         }
 
-        // ---------------- OnePlus
         item {
-            SparkCard {
-                Text("📱 OnePlus 9R: keep SPARK alive", fontWeight = FontWeight.Bold)
-                Text("1. Battery optimisation → SPARK → Don't optimise\n" +
-                     "2. App info → Battery → Allow background activity\n" +
-                     "3. Settings → Battery → More settings → turn off Sleep standby optimisation\n" +
-                     "4. Recent apps → SPARK card ⋮ → Lock",
-                    color = Muted, fontSize = 12.sp, lineHeight = 18.sp)
-                SettingButton("1. Don't optimise battery for SPARK") { openBattery(ctx) }
-                SettingButton("2. App info (background activity, notifications)") {
-                    open(ctx, Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, pkg(ctx)))
-                }
-                SettingButton("Allow exact alarms") {
-                    if (Build.VERSION.SDK_INT >= 31) open(ctx, Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, pkg(ctx)))
-                }
+            Section("📱  OnePlus 9R setup", "phone", openSec, { openSec = it }) {
+                Text("1. Battery optimisation → SPARK → Don't optimise\n2. App info → Battery → Allow background activity\n" +
+                    "3. Battery → More settings → turn off Sleep standby optimisation\n4. Recent apps → SPARK card ⋮ → Lock\n" +
+                    "5. Long-press home screen → Widgets → SPARK", color = Muted, fontSize = 12.sp, lineHeight = 19.sp)
+                SettingButton("Don't optimise battery for SPARK") { open(ctx, Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, pkg(ctx))) }
+                SettingButton("App info (background, notifications)") { open(ctx, Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, pkg(ctx))) }
+                SettingButton("Allow exact alarms") { if (Build.VERSION.SDK_INT >= 31) open(ctx, Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, pkg(ctx))) }
                 SettingButton("Set SPARK as digital assistant") { open(ctx, Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS)) }
-                Text("Torch tile: pull down quick settings → pencil icon → drag \"SPARK Torch\" in.", color = Muted, fontSize = 11.sp)
+                Text("SPARK 3.0", color = Muted, fontSize = 11.sp)
             }
         }
-        item { Spacer(Modifier.height(16.dp)) }
+        item { Spacer(Modifier.height(24.dp)) }
+    }
+}
+
+@Composable
+private fun Section(title: String, id: String, open: String, onOpen: (String) -> Unit, content: @Composable () -> Unit) {
+    SparkCard {
+        Row(Modifier.fillMaxWidth().clickable { onOpen(if (open == id) "" else id) }.padding(vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Text(title, fontWeight = FontWeight.Bold, fontSize = 16.sp, modifier = Modifier.weight(1f))
+            Text(if (open == id) "▴" else "▾", color = SparkCyan, fontSize = 18.sp)
+        }
+        AnimatedVisibility(open == id) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(top = 6.dp)) { content() }
+        }
     }
 }
 
@@ -239,19 +255,13 @@ private fun fieldColors() = OutlinedTextFieldDefaults.colors(
     focusedBorderColor = SparkCyan, unfocusedBorderColor = Color(0xFF30425F))
 
 @Composable
-private fun PrefField(
-    label: String,
-    initial: String,
-    type: KeyboardType = KeyboardType.Text,
-    password: Boolean = false,
-    onChange: (String) -> Unit
-) {
+private fun PrefField(label: String, initial: String, type: KeyboardType = KeyboardType.Text, hidden: Boolean = false, onChange: (String) -> Unit) {
     var v by remember { mutableStateOf(initial) }
     OutlinedTextField(
         value = v, onValueChange = { v = it; onChange(it) }, modifier = Modifier.fillMaxWidth(),
         label = { Text(label) }, singleLine = true, shape = RoundedCornerShape(12.dp), colors = fieldColors(),
-        keyboardOptions = KeyboardOptions(keyboardType = if (password) KeyboardType.Password else type),
-        visualTransformation = if (password) PasswordVisualTransformation() else VisualTransformation.None
+        keyboardOptions = KeyboardOptions(keyboardType = if (hidden) KeyboardType.Password else type),
+        visualTransformation = if (hidden) PasswordVisualTransformation() else VisualTransformation.None
     )
 }
 
@@ -265,28 +275,20 @@ private fun ToggleRow(label: String, value: Boolean, onChange: (Boolean) -> Unit
 }
 
 @Composable
-private fun VoicePicker(
-    label: String,
-    current: String,
-    options: List<Pair<String, String>>,
-    onPick: (String) -> Unit,
-    onTest: () -> Unit
-) {
-    var open by remember { mutableStateOf(false) }
+private fun VoicePicker(label: String, current: String, options: List<Pair<String, String>>, onPick: (String) -> Unit, onTest: () -> Unit) {
+    var openMenu by remember { mutableStateOf(false) }
     val curLabel = options.firstOrNull { it.first == current }?.second ?: current.ifBlank { "System default" }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(label, Modifier.weight(1f), fontSize = 13.sp)
         Box {
-            OutlinedButton(onClick = { open = true }, modifier = Modifier.widthIn(max = 180.dp)) {
+            OutlinedButton(onClick = { openMenu = true }, modifier = Modifier.widthIn(max = 180.dp)) {
                 Text(curLabel, maxLines = 1, fontSize = 12.sp)
             }
-            DropdownMenu(expanded = open, onDismissRequest = { open = false }, modifier = Modifier.heightIn(max = 420.dp)) {
-                options.forEach { (id, l) ->
-                    DropdownMenuItem(text = { Text(l) }, onClick = { open = false; onPick(id) })
-                }
+            DropdownMenu(expanded = openMenu, onDismissRequest = { openMenu = false }, modifier = Modifier.heightIn(max = 420.dp)) {
+                options.forEach { (id, l) -> DropdownMenuItem(text = { Text(l) }, onClick = { openMenu = false; onPick(id) }) }
             }
         }
-        TextButton(onClick = onTest) { Text("Test") }
+        TextButton(onClick = onTest) { Text("▶") }
     }
 }
 
@@ -299,11 +301,8 @@ private fun toast(c: Context, s: String) = Toast.makeText(c, s, Toast.LENGTH_SHO
 
 private fun pkg(c: Context): Uri = Uri.parse("package:" + c.packageName)
 
+@SuppressLint("BatteryLife")
 private fun open(c: Context, i: Intent) {
     runCatching { c.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
         .onFailure { toast(c, "Not available on this phone") }
 }
-
-@SuppressLint("BatteryLife")
-private fun openBattery(c: Context) =
-    open(c, Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, pkg(c)))

@@ -76,8 +76,8 @@ class SparkVoice(context: Context, private val onReady: (() -> Unit)? = null) : 
         val loc = localeFor(text)
         val pref = Prefs.deviceVoice(app)
         val v = if (pref.isBlank()) null else runCatching { tts.voices?.firstOrNull { it.name == pref } }.getOrNull()
-       if (v != null && v.locale.language == loc.language) { tts.setVoice(v); return }
-       if (tts.isLanguageAvailable(loc) >= TextToSpeech.LANG_AVAILABLE) tts.setLanguage(loc) else tts.setLanguage(Locale.US)
+        if (v != null && v.locale.language == loc.language) { tts.setVoice(v); return }
+        if (tts.isLanguageAvailable(loc) >= TextToSpeech.LANG_AVAILABLE) tts.setLanguage(loc) else tts.setLanguage(Locale.US)
     }
 
     private fun speakNow(j: Job) {
