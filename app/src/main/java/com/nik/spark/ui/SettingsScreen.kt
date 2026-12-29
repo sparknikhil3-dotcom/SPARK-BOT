@@ -29,6 +29,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -155,6 +156,8 @@ fun SettingsScreen(onOpenDownloads: () -> Unit) {
                 VoicePicker("More voices", reply, opts, { Prefs.putString(ctx, "reply_voice", it); vt++ }) {
                     Speaker.speak(ctx, "Hi $name! This is how I sound. Hope you like it.", Prefs.replyVoice(ctx))
                 }
+                var fast by remember { mutableStateOf(Prefs.getBool(ctx, "fast_short", false)) }
+                ToggleRow("Instant phone voice for very short replies", fast) { fast = it; Prefs.putBool(ctx, "fast_short", it) }
                 var ai by remember { mutableStateOf(Prefs.getBool(ctx, "ai_voice_on", true)) }
                 ToggleRow("Allow ☁️ online Gemini voices", ai) { ai = it; Prefs.putBool(ctx, "ai_voice_on", it) }
                 val dev = remember(vt) { Prefs.deviceVoice(ctx) }
@@ -180,6 +183,36 @@ fun SettingsScreen(onOpenDownloads: () -> Unit) {
                     onValueChangeFinished = { Prefs.putInt(ctx, "wake_sens", sens.toInt()) },
                     colors = SliderDefaults.colors(thumbColor = SparkCyan, activeTrackColor = SparkCyan))
                 Text("Lower = TV and other people won't wake SPARK. Higher = wakes even when you speak softly.", color = Muted, fontSize = 12.sp)
+                var words by remember { mutableStateOf(Prefs.getString(ctx, "wake_words", Prefs.DEFAULT_WAKE)) }
+                OutlinedTextField(words, { words = it }, Modifier.fillMaxWidth(),
+                    label = { Text("Wake words (separate with commas)") }, colors = fieldColors(), shape = RoundedCornerShape(12.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    GradientButton("Save & restart") {
+                        Prefs.putString(ctx, "wake_words", words)
+                        SparkListenerService.stop(ctx); main.postDelayed({ SparkListenerService.start(ctx) }, 700)
+                        toast(ctx, "Wake words saved")
+                    }
+                    TextButton(onClick = { words = Prefs.DEFAULT_WAKE }) { Text("Reset") }
+                }
+                Text("Tip: 2-word phrases work best. Close sounds like \"spaark\" or \"spark key\" also count.", color = Muted, fontSize = 11.sp)
+                Text("Live test: speak and watch", color = SparkCyan, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                Text("SPARK hears: " + SparkBus.hearing.ifBlank { "…" }, fontSize = 13.sp)
+                LinearProgressIndicator(progress = { SparkBus.micLevel }, modifier = Modifier.fillMaxWidth().height(6.dp),
+                    color = SparkCyan, trackColor = Color(0xFF1A2940))
+                Text("Last wake: " + SparkBus.lastWake.ifBlank { "not yet" }, color = Muted, fontSize = 12.sp)
+                Text("The bar should jump when you talk. If it barely moves, try another mic mode below.", color = Muted, fontSize = 11.sp)
+                var mic by remember { mutableStateOf(Prefs.micMode(ctx)) }
+                Text("Mic mode", color = Muted, fontSize = 12.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("STANDARD" to "Standard ⭐", "ECHO" to "Echo-cancel", "RAW" to "Raw mic").forEach { (k, l) ->
+                        FilterChip(mic == k, {
+                            mic = k; Prefs.putString(ctx, "mic_mode", k)
+                            SparkListenerService.stop(ctx); main.postDelayed({ SparkListenerService.start(ctx) }, 700)
+                        }, { Text(l, fontSize = 12.sp) }, colors = chip())
+                    }
+                }
+                var chime by remember { mutableStateOf(Prefs.getBool(ctx, "wake_chime", true)) }
+                ToggleRow("Short chime + vibration when SPARK wakes", chime) { chime = it; Prefs.putBool(ctx, "wake_chime", it) }
                 var cont by remember { mutableStateOf(Prefs.getBool(ctx, "continuous", true)) }
                 ToggleRow("Keep talking without repeating \"Hey Spark\"", cont) { cont = it; Prefs.putBool(ctx, "continuous", it) }
                 Text("While SPARK talks, say \"Hey Spark…\" to interrupt, or \"stop\".", color = Muted, fontSize = 12.sp)
@@ -228,7 +261,7 @@ fun SettingsScreen(onOpenDownloads: () -> Unit) {
                 SettingButton("App info (background, notifications)") { open(ctx, Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, pkg(ctx))) }
                 SettingButton("Allow exact alarms") { if (Build.VERSION.SDK_INT >= 31) open(ctx, Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, pkg(ctx))) }
                 SettingButton("Set SPARK as digital assistant") { open(ctx, Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS)) }
-                Text("SPARK 3.0", color = Muted, fontSize = 11.sp)
+                Text("SPARK 3.1 · created by KV Nikhil @nikhikvk", color = Muted, fontSize = 11.sp)
             }
         }
         item { Spacer(Modifier.height(24.dp)) }

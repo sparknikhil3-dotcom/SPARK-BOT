@@ -39,7 +39,7 @@ sealed class Cmd {
 
 /** Offline intent detection. Understands English mixed with common Telugu and Hindi words. */
 object IntentParser {
-    val WAKE = Regex("\\b(?:(?:hey|hi|ok|okay|hello)\\s+)?spark(?:s|y)?\\b")
+    val WAKE = Regex("\\b(?:(?:hey|hi|hai|hello|ok|okay)\\s+)?spa+r?k(?:s|y|ey)?\\b")
 
     private val swaps = listOf(
         "cheyyi" to "on", "cheyi" to "on", "chey" to "on", "veyyi" to "on", "jalao" to "on", "chalu" to "on", "karo" to "on",

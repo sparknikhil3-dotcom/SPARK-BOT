@@ -74,22 +74,45 @@ object KokoroTts {
         }
     }
 
+    /** Load the voice engine in the background so the first reply isn't slow. */
+    fun preload(c: Context) { Thread { engine(c) }.start() }
+
+    fun rate(c: Context): Int? = engine(c)?.sampleRate()
+
+    private fun toPcm(samples: FloatArray): ByteArray {
+        val out = ByteArray(samples.size * 2)
+        var j = 0
+        for (s in samples) {
+            val v = (s.coerceIn(-1f, 1f) * 32767).toInt()
+            out[j++] = (v and 0xff).toByte()
+            out[j++] = ((v shr 8) and 0xff).toByte()
+        }
+        return out
+    }
+
     /** Returns 16-bit mono PCM and its sample rate, or null if offline voices aren't available. */
     fun synth(c: Context, text: String, sid: Int, speed: Float = 1.0f): Pair<ByteArray, Int>? {
         val e = engine(c) ?: return null
         return try {
             val a = synchronized(this) { e.generate(text, sid, speed) }
-            val out = ByteArray(a.samples.size * 2)
-            var j = 0
-            for (s in a.samples) {
-                val v = (s.coerceIn(-1f, 1f) * 32767).toInt()
-                out[j++] = (v and 0xff).toByte()
-                out[j++] = ((v shr 8) and 0xff).toByte()
-            }
-            out to a.sampleRate
+            toPcm(a.samples) to a.sampleRate
         } catch (t: Throwable) {
             ProblemLog.add("offline voice", t)
             null
+        }
+    }
+
+    /** Streams audio as it is generated. onChunk returns false to stop. Returns false on failure. */
+    fun stream(c: Context, text: String, sid: Int, speed: Float, onChunk: (ByteArray) -> Boolean): Boolean {
+        val e = engine(c) ?: return false
+        return try {
+            synchronized(this) {
+                e.generateWithCallback(text, sid, speed) { samples -> if (onChunk(toPcm(samples))) 1 else 0 }
+            }
+            true
+        } catch (t: Throwable) {
+            ProblemLog.add("offline voice", t)
+            false
         }
     }
 

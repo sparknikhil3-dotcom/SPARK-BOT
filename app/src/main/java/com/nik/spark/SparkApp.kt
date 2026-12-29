@@ -24,7 +24,7 @@ class SparkApp : Application() {
         Downloads.onChanged = { id ->
             when {
                 id == "vosk" -> SparkListenerService.restart(this)
-                id == "voices" -> KokoroTts.reset()
+                id == "voices" -> { KokoroTts.reset(); KokoroTts.preload(this) }
                 id.startsWith("brain") -> LocalLlm.reset()
             }
         }

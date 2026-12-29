@@ -34,7 +34,7 @@ fun ProblemLogScreen() {
             Text("If something doesn't work, tap Copy and paste it in the chat with Quick.", color = Muted, fontSize = 13.sp)
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(top = 8.dp)) {
                 GradientButton("Copy all") {
-                    val info = "SPARK 3.0 · Android ${android.os.Build.VERSION.RELEASE} · ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}\n"
+                    val info = "SPARK 3.1 · Android ${android.os.Build.VERSION.RELEASE} · ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}\n"
                     clip.setText(AnnotatedString(info + lines.joinToString("\n")))
                     Toast.makeText(ctx, "Copied", Toast.LENGTH_SHORT).show()
                 }

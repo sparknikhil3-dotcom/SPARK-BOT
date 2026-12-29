@@ -1,4 +1,7 @@
-# SPARK BOT 3.0 — offline-first AI assistant (Kotlin + Jetpack Compose)
+# SPARK BOT 3.1 — offline-first AI assistant (Kotlin + Jetpack Compose)
+Created by KV Nikhil @nikhikvk
+
+3.1: readable text, expandable side panel, reliable brain download (space check, backup link, stays awake), streaming voice (faster), custom wake words + live mic test + mic modes.
 
 ## What's new in 3.0
 - **Left side panel** (☰ or swipe from the left) and a cleaner, more spacious design; Settings in sections.

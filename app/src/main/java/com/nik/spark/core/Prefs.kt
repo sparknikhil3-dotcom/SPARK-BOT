@@ -63,4 +63,11 @@ object Prefs {
     fun hfToken(c: Context): String = getString(c, "hf_token").trim()
     /** 1 (hard to wake) .. 10 (very easy). */
     fun wakeSensitivity(c: Context): Int = getInt(c, "wake_sens", 6).coerceIn(1, 10)
+
+    // ---- v3.1: wake words, mic ----
+    const val DEFAULT_WAKE = "hey spark, hello spark, hai spark, hi spark, okay spark, sparky, hey sparky"
+    fun wakeWords(c: Context): List<String> =
+        getString(c, "wake_words", DEFAULT_WAKE).split(",").map { it.trim().lowercase() }.filter { it.isNotEmpty() }
+    /** STANDARD (recommended), ECHO (echo-cancel call mic) or RAW */
+    fun micMode(c: Context): String = getString(c, "mic_mode", "STANDARD")
 }

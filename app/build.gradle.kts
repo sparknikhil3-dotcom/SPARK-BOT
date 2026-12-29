@@ -11,8 +11,8 @@ android {
         applicationId = "com.nik.spark"
         minSdk = 26
         targetSdk = 34
-        versionCode = 3
-        versionName = "3.0"
+        versionCode = 4
+        versionName = "3.1"
         ndk { abiFilters += "arm64-v8a" }
     }
     // One fixed key (from GitHub secrets) so new APKs install over the old one and keep your data

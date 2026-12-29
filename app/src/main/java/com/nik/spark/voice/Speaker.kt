@@ -6,6 +6,9 @@ import android.os.Looper
 import com.nik.spark.core.Net
 import com.nik.spark.core.Prefs
 import com.nik.spark.core.ProblemLog
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.security.MessageDigest
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
@@ -96,8 +99,10 @@ object Speaker {
 
     /** Returns true if interrupted. */
     private fun run(c: Context, sentences: List<String>, voiceId: String, style: VoiceStyle, tone: String?, alarm: Boolean, myGen: Int): Boolean {
-        val v = resolve(c, voiceId)
+        val short = sentences.sumOf { it.length } < 50 && Prefs.getBool(c, "fast_short", false)
+        val v = if (short) "device" else resolve(c, voiceId)
         if (v == "device") return deviceSpeak(c, sentences.joinToString(" "), style, alarm, myGen)
+        if (v.startsWith("kokoro:")) return runKokoro(c, sentences, v, style, alarm, myGen)
         val telugu = { s: String -> s.any { it in '\u0C00'..'\u0C7F' } }
 
         fun synth(s: String): Pair<ByteArray, Int>? = try {
@@ -120,6 +125,55 @@ object Speaker {
                 continue
             }
             PcmPlayer.play(audio.first, audio.second, alarm)
+        }
+        return gen.get() != myGen
+    }
+
+    private fun md5(s: String): String =
+        MessageDigest.getInstance("MD5").digest(s.toByteArray()).joinToString("") { "%02x".format(it) }
+
+    /** Short phrases (reminders, "Torch on", greetings) are saved so they play instantly next time. */
+    private fun cacheFile(c: Context, v: String, speed: Float, text: String): File? {
+        if (text.length > 120) return null
+        val dir = File(c.cacheDir, "kvoice").apply { mkdirs() }
+        return File(dir, md5("$v|$speed|$text") + ".pcm")
+    }
+
+    private fun runKokoro(c: Context, sentences: List<String>, v: String, style: VoiceStyle, alarm: Boolean, myGen: Int): Boolean {
+        val sid = v.removePrefix("kokoro:").toIntOrNull() ?: 3
+        val speed = if (style == VoiceStyle.NARRATOR) 0.95f else 1.0f
+        val rate = KokoroTts.rate(c) ?: return deviceSpeak(c, sentences.joinToString(" "), style, alarm, myGen)
+        val s = PcmPlayer.Stream(rate, alarm)
+        try {
+            for (i in sentences.indices) {
+                if (gen.get() != myGen) { keep(sentences, i, v); return true }
+                val text = sentences[i]
+                if (text.any { it in '\u0C00'..'\u0C7F' }) {          // Telugu: phone voice
+                    s.drain()
+                    if (deviceSpeak(c, text, style, alarm, myGen)) { keep(sentences, i + 1, v); return true }
+                    continue
+                }
+                val cf = cacheFile(c, v, speed, text)
+                if (cf != null && cf.exists() && cf.length() > 0) {
+                    if (!s.write(cf.readBytes())) { keep(sentences, i, v); return true }
+                    continue
+                }
+                val collected = if (cf != null) ByteArrayOutputStream() else null
+                val ok = KokoroTts.stream(c, text, sid, speed) { chunk ->
+                    collected?.write(chunk)
+                    gen.get() == myGen && s.write(chunk)
+                }
+                if (gen.get() != myGen) { keep(sentences, i, v); return true }
+                if (!ok) {
+                    s.drain()
+                    if (deviceSpeak(c, text, style, alarm, myGen)) { keep(sentences, i + 1, v); return true }
+                    continue
+                }
+                if (cf != null && collected != null) runCatching { cf.writeBytes(collected.toByteArray()) }
+            }
+            s.drain()
+        } finally {
+            s.close()
         }
         return gen.get() != myGen
     }
@@ -149,7 +203,13 @@ object Speaker {
             if (cur.length >= 40) { out.addAll(chop(cur)); cur = "" }
         }
         if (cur.isNotEmpty()) out.addAll(chop(cur))
-        return out
+        // Very short first piece so SPARK starts talking almost immediately
+        val first = out.firstOrNull()
+        if (first != null && first.length > 70) {
+            val cut = first.indexOfAny(charArrayOf(',', ';', ':'))
+            if (cut in 12..70) { out[0] = first.substring(0, cut + 1); out.add(1, first.substring(cut + 1).trim()) }
+        }
+        return out.filter { it.isNotBlank() }
     }
 
     private fun chop(s: String): List<String> {

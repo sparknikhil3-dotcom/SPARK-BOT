@@ -14,6 +14,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
@@ -23,6 +24,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -32,12 +34,19 @@ import com.nik.spark.models.Downloads
 fun DownloadsScreen() {
     val ctx = LocalContext.current
     var tick by remember { mutableIntStateOf(0) }
+    val view = LocalView.current
+    val anyRunning = Downloads.state.values.any { it.running }
+    DisposableEffect(anyRunning) {
+        view.keepScreenOn = anyRunning
+        onDispose { view.keepScreenOn = false }
+    }
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 14.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item {
             Eyebrow("OFFLINE SPARK")
             Hero("Download ", "manager")
             Text("Download each once on Wi-Fi. After that SPARK hears, thinks and talks with no internet. " +
-                "Downloads resume if they stop.", color = Muted, fontSize = 13.sp, lineHeight = 19.sp)
+                "Downloads resume if they stop. The screen stays on while downloading.", color = Muted, fontSize = 13.sp, lineHeight = 19.sp)
+            Text("Free space on phone: ${Downloads.freeMb(ctx)} MB", color = SparkCyan, fontSize = 12.sp)
         }
         items(Downloads.items, key = { it.id }) { it ->
             val st = Downloads.state[it.id]

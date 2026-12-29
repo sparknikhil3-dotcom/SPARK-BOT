@@ -8,7 +8,12 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -49,6 +54,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -63,6 +69,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.nik.spark.brain.SparkBrain
+import com.nik.spark.core.Prefs
 import com.nik.spark.service.SparkListenerService
 import kotlinx.coroutines.launch
 
@@ -98,6 +105,23 @@ private val PAGES = listOf(
     Page("Settings", Icons.Filled.Settings, "SYSTEM")
 )
 
+private val GROUPS = listOf("STUDIO" to "🎬  Studio", "DAILY" to "📅  Daily", "SYSTEM" to "⚙  System")
+
+@Composable
+private fun DrawerPage(p: Page, selected: Boolean, onClick: () -> Unit) {
+    NavigationDrawerItem(
+        label = { Text(p.title) },
+        icon = { Icon(p.icon, contentDescription = p.title) },
+        selected = selected,
+        onClick = onClick,
+        colors = NavigationDrawerItemDefaults.colors(
+            selectedContainerColor = Color(0xFF14334B), selectedTextColor = Color.White,
+            selectedIconColor = SparkCyan, unselectedTextColor = Color(0xFFAAB9D0), unselectedIconColor = Muted,
+            unselectedContainerColor = Color.Transparent),
+        modifier = Modifier.padding(vertical = 1.dp)
+    )
+}
+
 @Composable
 fun SparkRoot(brain: SparkBrain) {
     val ctx = LocalContext.current
@@ -111,42 +135,47 @@ fun SparkRoot(brain: SparkBrain) {
     }
     LaunchedEffect(Unit) { permLauncher.launch(RUNTIME_PERMS) }
 
-    fun go(i: Int) { page = i; scope.launch { drawer.close() } }
+    var openGroups by remember {
+        mutableStateOf(Prefs.getString(ctx, "drawer_groups", "STUDIO").split(",").filter { it.isNotBlank() }.toSet())
+    }
+    fun saveGroups(s: Set<String>) { openGroups = s; Prefs.putString(ctx, "drawer_groups", s.joinToString(",")) }
+    fun toggle(g: String) = saveGroups(if (g in openGroups) openGroups - g else openGroups + g)
+    fun go(i: Int) {
+        page = i
+        val g = PAGES[i].group
+        if (g != "WORKSPACE" && g !in openGroups) saveGroups(openGroups + g)
+        scope.launch { drawer.close() }
+    }
 
     ModalNavigationDrawer(
         drawerState = drawer,
         drawerContent = {
             ModalDrawerSheet(drawerContainerColor = Color(0xF2070C1C), modifier = Modifier.width(290.dp)) {
-                Column(Modifier.padding(horizontal = 16.dp, vertical = 20.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.size(42.dp).background(Brush.linearGradient(listOf(SparkCyan, SparkPurple)), RoundedCornerShape(13.dp)),
-                            contentAlignment = Alignment.Center) { Text("S", color = Color(0xFF06101E), fontWeight = FontWeight.Black, fontSize = 22.sp) }
+                Column(Modifier.fillMaxHeight().verticalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 18.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 6.dp)) {
+                        Box(Modifier.size(40.dp).background(Brush.linearGradient(listOf(SparkCyan, SparkPurple)), RoundedCornerShape(12.dp)),
+                            contentAlignment = Alignment.Center) { Text("S", color = Color(0xFF06101E), fontWeight = FontWeight.Black, fontSize = 21.sp) }
                         Column(Modifier.padding(start = 12.dp)) {
-                            Text("SPARK BOT", fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
+                            Text("SPARK BOT", fontWeight = FontWeight.Bold, letterSpacing = 2.sp, color = SparkText)
                             Text("AI CREATIVE ENGINE", color = Muted, fontSize = 10.sp, letterSpacing = 2.sp)
                         }
                     }
-                    Spacer(Modifier.height(22.dp))
-                    var lastGroup = ""
-                    PAGES.forEachIndexed { i, p ->
-                        if (p.group != lastGroup) {
-                            lastGroup = p.group
-                            Text(p.group, color = Color(0xFF6F83A4), fontSize = 10.sp, letterSpacing = 2.sp,
-                                modifier = Modifier.padding(start = 12.dp, top = 14.dp, bottom = 6.dp))
-                        }
-                        NavigationDrawerItem(
-                            label = { Text(p.title) },
-                            icon = { Icon(p.icon, contentDescription = p.title) },
-                            selected = page == i,
-                            onClick = { go(i) },
-                            colors = NavigationDrawerItemDefaults.colors(
-                                selectedContainerColor = Color(0xFF14334B), selectedTextColor = Color.White,
-                                selectedIconColor = SparkCyan, unselectedTextColor = Color(0xFFAAB9D0), unselectedIconColor = Muted,
-                                unselectedContainerColor = Color.Transparent),
-                            modifier = Modifier.padding(vertical = 2.dp)
-                        )
-                    }
                     Spacer(Modifier.height(16.dp))
+                    DrawerPage(PAGES[0], page == 0) { go(0) }
+                    GROUPS.forEach { (key, label) ->
+                        val isOpen = key in openGroups
+                        Row(Modifier.fillMaxWidth().clickable { toggle(key) }.padding(horizontal = 12.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Text(label, color = SparkText, fontWeight = FontWeight.Bold, fontSize = 15.sp, modifier = Modifier.weight(1f))
+                            Text(if (isOpen) "▴" else "▾", color = SparkCyan, fontSize = 16.sp)
+                        }
+                        AnimatedVisibility(isOpen) {
+                            Column(Modifier.padding(start = 12.dp)) {
+                                PAGES.forEachIndexed { i, p -> if (p.group == key) DrawerPage(p, page == i) { go(i) } }
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
                     HorizontalDivider(color = Line)
                     Text("✦ Spark Core · offline first", color = Muted, fontSize = 11.sp, modifier = Modifier.padding(12.dp))
                 }

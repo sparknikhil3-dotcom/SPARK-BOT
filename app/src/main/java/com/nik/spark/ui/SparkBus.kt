@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -26,6 +27,15 @@ object SparkBus {
         private set
     var soundOn by mutableStateOf(true)
         private set
+    var hearing by mutableStateOf("")
+        private set
+    var micLevel by mutableFloatStateOf(0f)
+        private set
+    var lastWake by mutableStateOf("")
+        private set
+
+    fun postHearing(text: String, level: Float) { main.post { if (text.isNotBlank()) hearing = text; micLevel = level } }
+    fun postWake(text: String) { main.post { lastWake = text } }
 
     fun add(fromUser: Boolean, text: String) {
         if (text.isBlank()) return

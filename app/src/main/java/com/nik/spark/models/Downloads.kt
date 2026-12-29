@@ -3,6 +3,8 @@ package com.nik.spark.models
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
+import android.net.wifi.WifiManager
 import androidx.compose.runtime.mutableStateMapOf
 import com.nik.spark.core.Prefs
 import com.nik.spark.core.ProblemLog
@@ -27,7 +29,8 @@ object Downloads {
         val url: String,
         val kind: Kind,
         val dir: String,          // folder inside filesDir
-        val needsToken: Boolean = false
+        val needsToken: Boolean = false,
+        val mirror: String? = null
     )
 
     data class State(val running: Boolean = false, val percent: Int = 0, val doneMb: Int = 0, val message: String = "")
@@ -39,10 +42,12 @@ object Downloads {
             "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-int8-multi-lang-v1_0.tar.bz2", Kind.TAR_BZ2, "kokoro"),
         Item("brain_qwen", "Offline brain: Qwen 2.5 (small & fast)", "Chats, stories, answers with no internet. No login needed", 520,
             "https://huggingface.co/litert-community/Qwen2.5-0.5B-Instruct/resolve/main/Qwen2.5-0.5B-Instruct_multi-prefill-seq_q8_ekv1280.task",
-            Kind.FILE, "llm/qwen"),
+            Kind.FILE, "llm/qwen",
+            mirror = "https://hf-mirror.com/litert-community/Qwen2.5-0.5B-Instruct/resolve/main/Qwen2.5-0.5B-Instruct_multi-prefill-seq_q8_ekv1280.task"),
         Item("brain_gemma", "Offline brain: Gemma 3 1B (optional)", "Google's model. Needs a free Hugging Face token (Settings)", 555,
             "https://huggingface.co/litert-community/Gemma3-1B-IT/resolve/main/gemma3-1b-it-int4.task",
-            Kind.FILE, "llm/gemma", needsToken = true)
+            Kind.FILE, "llm/gemma", needsToken = true,
+            mirror = "https://hf-mirror.com/litert-community/Gemma3-1B-IT/resolve/main/gemma3-1b-it-int4.task")
     )
 
     val state = mutableStateMapOf<String, State>()
@@ -75,6 +80,8 @@ object Downloads {
     /** Called (main thread) after an item is installed or deleted. */
     var onChanged: ((String) -> Unit)? = null
 
+    fun freeMb(c: Context): Long = c.applicationContext.filesDir.usableSpace / 1_048_576
+
     fun start(c: Context, id: String) {
         if (state[id]?.running == true) return
         val app = c.applicationContext
@@ -82,8 +89,25 @@ object Downloads {
         set(id, State(true, 0, 0, "Starting…"))
         Thread {
             val part = File(app.cacheDir, "$id.part")
+            val pm = app.getSystemService(PowerManager::class.java)
+            val wake = pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "spark:download")
+            @Suppress("DEPRECATION")
+            val wifi = app.getSystemService(WifiManager::class.java)?.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "spark:download")
             try {
-                download(app, it, part)
+                runCatching { wake?.acquire(2 * 60 * 60 * 1000L); wifi?.acquire() }
+                val have = if (part.exists()) part.length() / 1_048_576 else 0L
+                val need = (it.sizeMb * (if (it.kind == Kind.FILE) 1.1 else 3.5)).toLong() - have
+                val free = freeMb(app)
+                if (free < need) throw IOException("not enough space: need about $need MB free, phone has $free MB")
+                try {
+                    download(app, it, it.url, part)
+                } catch (e: IOException) {
+                    val m = it.mirror
+                    if (m == null || e.message?.startsWith("not enough") == true || e.message?.contains("token") == true) throw e
+                    ProblemLog.add("download " + id, "main link failed (${e.message}), trying backup link")
+                    set(id, State(true, 0, (part.length() / 1_048_576).toInt(), "Trying backup link…"))
+                    download(app, it, m, part)
+                }
                 set(id, State(true, 100, it.sizeMb, if (it.kind == Kind.FILE) "Installing…" else "Unpacking… (a minute)"))
                 install(app, it, part)
                 part.delete()
@@ -92,12 +116,14 @@ object Downloads {
             } catch (e: Exception) {
                 ProblemLog.add("download " + id, e)
                 set(id, State(false, 0, (part.length() / 1_048_576).toInt(), "Stopped: ${e.message}. Tap again to resume."))
+            } finally {
+                runCatching { if (wake?.isHeld == true) wake.release(); if (wifi?.isHeld == true) wifi.release() }
             }
         }.start()
     }
 
-    private fun download(c: Context, it: Item, part: File) {
-        var url = it.url
+    private fun download(c: Context, it: Item, startUrl: String, part: File) {
+        var url = startUrl
         var redirects = 0
         while (true) {
             val have = if (part.exists()) part.length() else 0L
@@ -105,22 +131,22 @@ object Downloads {
             conn.instanceFollowRedirects = false
             conn.connectTimeout = 20_000
             conn.readTimeout = 60_000
-            conn.setRequestProperty("User-Agent", "SPARK-Bot")
+            conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Android) SPARK-Bot")
             if (have > 0) conn.setRequestProperty("Range", "bytes=$have-")
-            if (it.needsToken && url.contains("huggingface.co")) {
+            if (it.needsToken && (url.contains("huggingface.co") || url.contains("hf-mirror.com"))) {
                 val t = Prefs.hfToken(c)
                 if (t.isBlank()) throw IOException("add your Hugging Face token in Settings first")
                 conn.setRequestProperty("Authorization", "Bearer $t")
             }
             val code = conn.responseCode
             if (code in 300..399) {
-                url = conn.getHeaderField("Location") ?: throw IOException("bad redirect")
-                if (url.startsWith("/")) url = URL(URL(it.url), url).toString()
+                val loc = conn.getHeaderField("Location") ?: throw IOException("bad redirect")
+                url = URL(URL(url), loc).toString()
                 conn.disconnect()
                 if (++redirects > 8) throw IOException("too many redirects")
                 continue
             }
-            if (code == 416) return                                       // already complete
+            if (code == 416) return
             if (code == 401 || code == 403) throw IOException("access denied (HTTP $code) - check token / accept the model licence")
             if (code !in 200..299) throw IOException("HTTP $code")
             val resume = code == 206
@@ -139,6 +165,7 @@ object Downloads {
                         val p = if (total > 0) (done * 100 / total).toInt() else 0
                         if (p != last) { last = p; set(it.id, State(true, p, (done / 1_048_576).toInt(), "Downloading…")) }
                     }
+                    if (total > 0 && done < total) throw IOException("connection dropped at ${done / 1_048_576} MB")
                 }
             }
             return
@@ -150,7 +177,10 @@ object Downloads {
         dest.deleteRecursively()
         dest.mkdirs()
         when (it.kind) {
-            Kind.FILE -> part.copyTo(File(dest, it.url.substringAfterLast('/')), overwrite = true)
+            Kind.FILE -> {
+                val target = File(dest, it.url.substringAfterLast('/'))
+                if (!part.renameTo(target)) { part.copyTo(target, overwrite = true); part.delete() }
+            }
             Kind.ZIP -> ZipInputStream(part.inputStream().buffered()).use { zin ->
                 var e = zin.nextEntry
                 while (e != null) {

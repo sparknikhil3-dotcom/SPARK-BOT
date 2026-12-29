@@ -100,6 +100,7 @@ class SparkListenerService : Service(), VoiceLoop.Listener {
         watchWifi()
         startLoop()
         if (LocalLlm.isReady(this)) LocalLlm.preload(this)
+        if (com.nik.spark.voice.KokoroTts.isReady(this)) com.nik.spark.voice.KokoroTts.preload(this)
         proactive("Online and ready. Welcome back, ${n()}.")
     }
 
@@ -162,18 +163,38 @@ class SparkListenerService : Service(), VoiceLoop.Listener {
         Thread {
             val ok = l.start()
             main.post {
-                if (ok) { loop = l; SparkBus.setStatus("Listening for \"Hey Spark\"") }
+                if (ok) { loop = l; SparkBus.setStatus("Listening for \"" + Prefs.wakeWords(this).firstOrNull().orEmpty() + "\" · mic: " + Prefs.micMode(this).lowercase()) }
                 else { SparkBus.setStatus("Couldn't start the microphone"); ProblemLog.add("mic", "voice loop failed to start") }
             }
         }.start()
     }
 
-    override fun onWake() {
+    override fun onWake(phrase: String) {
         main.post {
             Speaker.stop(keepRemaining = true)
             SparkBus.setOrb(OrbState.LISTENING)
             SparkBus.setCaption("")
+            SparkBus.postWake(phrase + " ✅  " + java.text.SimpleDateFormat("h:mm:ss a", java.util.Locale.US).format(java.util.Date()))
             buzz()
+            if (Prefs.getBool(this, "wake_chime", true)) wakeChime()
+        }
+    }
+
+    override fun onHearing(text: String, level: Float) = SparkBus.postHearing(text, level)
+
+    override fun onLoopDied() {
+        main.post {
+            loop = null
+            SparkBus.setStatus("Mic stopped · restarting…")
+            main.postDelayed({ if (running && loop == null) startLoop() }, 3000)
+        }
+    }
+
+    private fun wakeChime() {
+        runCatching {
+            val tg = android.media.ToneGenerator(android.media.AudioManager.STREAM_MUSIC, 45)
+            tg.startTone(android.media.ToneGenerator.TONE_PROP_BEEP, 120)
+            main.postDelayed({ tg.release() }, 400)
         }
     }
 
@@ -258,7 +279,7 @@ class SparkListenerService : Service(), VoiceLoop.Listener {
             val v: Vibrator = if (Build.VERSION.SDK_INT >= 31)
                 getSystemService(VibratorManager::class.java).defaultVibrator
             else @Suppress("DEPRECATION") getSystemService(Vibrator::class.java)
-            v.vibrate(VibrationEffect.createOneShot(40, VibrationEffect.DEFAULT_AMPLITUDE))
+            v.vibrate(VibrationEffect.createWaveform(longArrayOf(0, 70, 60, 70), -1))
         }
     }
 
