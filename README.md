@@ -1,6 +1,22 @@
-# SPARK BOT — Phase 1 (Android, Kotlin + Jetpack Compose)
+# SPARK BOT 2.0 — AI assistant for Android (Kotlin + Jetpack Compose)
 
-## Open and run
+## What's new in 2.0
+- **No more mic beeps:** "Hey Spark" now uses an offline wake-word engine (Vosk) on ONE continuous mic stream.
+- **Full AI brain:** Gemini understands natural speech in English, Telugu, Hindi or a mix, chats about anything,
+  remembers you, and controls the phone (torch, calls, music, alarms, reminders, punch, SOS).
+- **Continuous conversation:** after a reply, just keep talking for ~8 seconds without saying "Hey Spark" again.
+- **30 natural AI voices** (Gemini TTS) for replies and each reminder, plus every voice installed on the phone.
+- **New futuristic design** + **SPARK Studio** (from spark_bot_v3.html): idea → Gemini production plan,
+  live task monitor (Idle / Running / Completed / Failed), production flow, saved projects.
+
+## First-time setup on the phone
+1. Install the APK, open SPARK, allow all permissions.
+2. **Settings → AI brain:** paste your Gemini API key → *Test connection*. (Key stays on the phone. Never commit it.)
+3. **Settings → Hey Spark:** *Download wake-word model* (~36 MB, once).
+4. **Settings → OnePlus 9R:** follow the 4 steps so OxygenOS doesn't stop SPARK.
+5. Say **"Hey Spark"** → feel a short vibration → speak your request.
+
+## Build / run
 1. Install **Android Studio** (Koala or newer).
 2. Unzip, then **File → Open → SparkBot** folder. Let Gradle sync (it downloads Gradle 8.7 and libraries).
    If Studio asks to create the Gradle wrapper, click **OK**.
